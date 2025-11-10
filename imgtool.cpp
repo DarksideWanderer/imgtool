@@ -145,6 +145,71 @@ string default_output_name(const string& input, const string& suffix) {
 	if (ext.empty()) ext = ".ppm";
 	return (p.parent_path() / (stem + suffix + ext)).string();
 }
+
+// Ensure output filename is set when empty using the same rules as main.
+void ensure_output_name(Options& opt) {
+	if (opt.output.empty()) {
+		string suffix = "";
+		if (opt.to_gray) suffix += "_gray";
+		if (opt.resize_w && opt.resize_h)
+			suffix += "_resized" + to_string(opt.resize_w) + "x" + to_string(opt.resize_h);
+		if (opt.compress) suffix += "_compressed";
+		if (suffix.empty()) suffix = "_out";
+		opt.output = default_output_name(opt.input, suffix);
+		std::cerr << "Note: output not specified. Using '" << opt.output << "'\n";
+	}
+}
+
+// Perform the actual processing (decode/compress/transform/write) and optionally
+// launch the viewer. Returns 0 on success, non-zero on failure.
+int process_and_maybe_open(Options& opt) {
+	try {
+		if (opt.decode_compressed) {
+			std::cerr << "Decoding compressed file...\n";
+			decodeCompressed(opt.input, opt.output);
+		} else {
+			Image* img = nullptr;
+			img = Load(opt.input);
+
+			if (opt.to_gray) {
+				std::cout << "Converting to grayscale...\n";
+				img = convertToGray(img);
+			}
+
+			if (opt.resize_w && opt.resize_h) {
+				std::cout << "Resizing image to " << opt.resize_w << "x" << opt.resize_h << "...\n";
+				if (opt.resize_alg == Options::ResizeAlg::NEAREST)
+					img = resizeNearest(img, opt.resize_w, opt.resize_h);
+				else
+					img = resizeBilinear(img, opt.resize_w, opt.resize_h);
+			}
+
+			if (opt.compress) {
+				std::cout << "Compressing image using method: " << opt.compress_method << "\n";
+				if (opt.compress_method == "rle") compressRLE(img, opt.output);
+				else if (opt.compress_method == "diff") compressDiff(img, opt.output);
+				else throw runtime_error("Unknown compress method: " + opt.compress_method);
+			} else {
+				Write(*img, opt.output);
+			}
+
+			delete img;
+		}
+
+		std::cout << "Done: output saved to " << opt.output << "\n";
+
+		if (opt.open_window) {
+			// spawn viewer in background; quote filename to reduce shell issues
+			string cmd = "./viewer \"" + opt.output + "\" &";
+			std::cerr << "Launching viewer: " << cmd << "\n";
+			int rc = system(cmd.c_str()); (void)rc;
+		}
+		return 0;
+	} catch (const std::exception& e) {
+		std::cerr << "Fatal error: " << e.what() << "\n";
+		return 2;
+	}
+}
 int main(int argc, char* argv[]) {
 	ios::sync_with_stdio(false);
 	cin.tie(nullptr);
@@ -199,38 +264,13 @@ int main(int argc, char* argv[]) {
 				std::cerr << "Error: input file '" << local_opt.input << "' does not exist\n";
 				continue;
 			}
-			if (local_opt.output.empty()){
-				std::string suffix = "";
-				if (local_opt.to_gray) suffix += "_gray";
-				if (local_opt.resize_w && local_opt.resize_h) suffix += "_resized" + std::to_string(local_opt.resize_w) + "x" + std::to_string(local_opt.resize_h);
-				if (local_opt.compress) suffix += "_compressed";
-				if (suffix.empty()) suffix = "_out";
-				local_opt.output = default_output_name(local_opt.input, suffix);
-				std::cerr << "Note: output not specified. Using '" << local_opt.output << "'\n";
+			// ensure output name follows the same rules as non-interactive mode
+			ensure_output_name(local_opt);
+			// run processing and optionally open viewer
+			int rc = process_and_maybe_open(local_opt);
+			if (rc != 0) {
+				// error already printed by helper
 			}
-			try{
-				if (local_opt.decode_compressed){
-					std::cerr << "Decoding compressed file...\n";
-					decodeCompressed(local_opt.input, local_opt.output);
-				} else {
-					Image* img = nullptr;
-					img = Load(local_opt.input);
-					if (local_opt.to_gray){ std::cout << "Converting to grayscale...\n"; img = convertToGray(img); }
-					if (local_opt.resize_w && local_opt.resize_h){ std::cout << "Resizing image to " << local_opt.resize_w << "x" << local_opt.resize_h << "...\n";
-						if (local_opt.resize_alg == Options::ResizeAlg::NEAREST) img = resizeNearest(img, local_opt.resize_w, local_opt.resize_h);
-						else img = resizeBilinear(img, local_opt.resize_w, local_opt.resize_h);
-					}
-					if (local_opt.compress){ std::cout << "Compressing image using method: " << local_opt.compress_method << "\n";
-						if (local_opt.compress_method == "rle") compressRLE(img, local_opt.output);
-						else if (local_opt.compress_method == "diff") compressDiff(img, local_opt.output);
-						else throw std::runtime_error("Unknown compress method: " + local_opt.compress_method);
-					} else {
-						Write(*img, local_opt.output);
-					}
-					delete img;
-				}
-				std::cout << "Done: output saved to " << local_opt.output << "\n";
-			} catch (const std::exception &e){ std::cerr << "Fatal error: " << e.what() << "\n"; }
 		}
 		return 0;
 	}
@@ -260,50 +300,9 @@ int main(int argc, char* argv[]) {
 		opt.output = default_output_name(opt.input, suffix);
 		cerr << "Note: output not specified. Using '" << opt.output << "'\n";
 	}
-	try {
-		if (opt.decode_compressed) {
-			cerr << "Decoding compressed file...\n";
-			decodeCompressed(opt.input, opt.output);
-		}
-		else{
-			Image * img = nullptr;
-			img = Load(opt.input); // Load now returns allocated Image*
-
-			if (opt.to_gray) {
-				std::cout << "Converting to grayscale...\n";
-				img = convertToGray(img); // ← TODO
-			}
-
-			if (opt.resize_w && opt.resize_h) {
-				std::cout << "Resizing image to " << opt.resize_w << "x" << opt.resize_h << "...\n";
-				if (opt.resize_alg == Options::ResizeAlg::NEAREST)
-					img = resizeNearest(img, opt.resize_w, opt.resize_h);
-				else
-					img = resizeBilinear(img, opt.resize_w, opt.resize_h);
-			}
-			if (opt.compress) {
-				cout << "Compressing image using method: " << opt.compress_method << "\n";
-				if (opt.compress_method == "rle") compressRLE(img, opt.output);
-				else if (opt.compress_method == "diff") compressDiff(img, opt.output);
-				else throw runtime_error("Unknown compress method: " + opt.compress_method);
-			} else {
-				Write(*img, opt.output); // ← TODO: 在 ppm_define.h 中实现 Write()
-			}
-		}
-		cout << "Done: output saved to " << opt.output << "\n";
-		// If requested, launch the viewer in background so the window remains
-		// but does not block this process. We rely on the `viewer` executable
-		// being present in the current working directory.
-		if (opt.open_window) {
-			string cmd = "./viewer \"" + opt.output + "\" &";
-			cerr << "Launching viewer: " << cmd << "\n";
-			// Use system to spawn the viewer process; appending '&' sends it to background
-			int rc = system(cmd.c_str()); (void)rc;
-		}
-	}
-	catch (const exception& e) {
-		cerr << "Fatal error: " << e.what() << "\n";
-		return 2;
-	}
+	// Ensure default output name if needed, then run processing via shared helper
+	ensure_output_name(opt);
+	int rc = process_and_maybe_open(opt);
+	if (rc != 0) return rc;
 	return 0;
 }
