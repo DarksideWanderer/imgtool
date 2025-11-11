@@ -242,7 +242,7 @@ int main(int argc, char* argv[]) {
 	if (enter_interactive) {
 		std::cout << "Entering interactive mode. Type 'exit' or 'quit' to leave.\n";
 		std::string line;
-	while (true){
+		while (true){
 			std::cout << '\n' << ">> ";std::cout.flush();
 			if (!std::getline(std::cin, line)) break;
 			if (line.empty()) continue;
